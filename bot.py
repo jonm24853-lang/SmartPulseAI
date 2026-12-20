@@ -20,11 +20,8 @@ from database import (
     record_request,
 )
 
-from config import (
-    BOT_NAME,
-    FREE_DAILY_LIMIT,
-    PREMIUM_DAILY_LIMIT,
-)
+from config import BOT_NAME, FREE_DAILY_LIMIT, PREMIUM_DAILY_LIMIT
+from ai_service import generate_response
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
@@ -33,25 +30,19 @@ logging.basicConfig(
     level=logging.INFO,
 )
 
-WELCOME = f"""
-مرحباً بك في {BOT_NAME} 🤖
-
-مساعدك الذكي للكتابة والترجمة والتلخيص.
-
-اختر الخدمة التي تريد استخدامها:
-"""
-
 SERVICES = {
     "translate": "🌍 الترجمة",
     "write": "✍️ كتابة النصوص",
     "summarize": "📝 تلخيص النصوص",
 }
 
-PROMPTS = {
-    "translate": "🌍 أرسل النص الذي تريد ترجمته.",
-    "write": "✍️ اكتب موضوع النص الذي تريد إنشاءه.",
-    "summarize": "📝 أرسل النص الذي تريد تلخيصه.",
-}
+WELCOME = f"""
+مرحباً بك في {BOT_NAME} 🤖
+
+مساعدك الذكي للترجمة والكتابة والتلخيص.
+
+اختر الخدمة التي تريدها:
+"""
 
 
 def main_menu():
@@ -67,7 +58,6 @@ def main_menu():
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
-
     register_user(user.id, user.username)
     context.user_data.clear()
 
@@ -85,32 +75,35 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if choice in SERVICES:
         context.user_data["service"] = choice
-        await query.message.reply_text(PROMPTS[choice])
+
+        prompts = {
+            "translate": "🌍 أرسل النص وحدد اللغة التي تريد الترجمة إليها.",
+            "write": "✍️ اكتب موضوع النص الذي تريد إنشاءه.",
+            "summarize": "📝 أرسل النص الذي تريد تلخيصه.",
+        }
+
+        await query.message.reply_text(prompts[choice])
         return
 
     if choice == "plans":
         await query.message.reply_text(
-            "💎 باقات SmartPulse AI:\n\n"
+            "💎 الاشتراكات:\n\n"
             "الخطة المجانية: 10 طلبات يومياً.\n"
             "الخطة المدفوعة: 100 طلب يومياً.\n\n"
-            "سيتم تفعيل الدفع والاشتراكات قريباً."
+            "الدفع والاشتراكات ستُفعّل لاحقاً."
         )
         return
 
     if choice == "help":
         await query.message.reply_text(
-            "ℹ️ اختر خدمة من القائمة ثم أرسل طلبك.\n"
-            "لإلغاء الخدمة الحالية أرسل /cancel.\n"
-            "للعودة إلى القائمة أرسل /start."
+            "اختر خدمة من القائمة وأرسل طلبك.\n"
+            "لإلغاء الطلب الحالي أرسل /cancel."
         )
 
 
-async def receive_message(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def receive_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
-    message = update.message.text
+    user_text = update.message.text
 
     register_user(user.id, user.username)
 
@@ -118,7 +111,7 @@ async def receive_message(
 
     if not service:
         await update.message.reply_text(
-            "اختر خدمة أولاً من القائمة باستخدام /start."
+            "اختر خدمة أولاً باستخدام /start."
         )
         return
 
@@ -126,55 +119,65 @@ async def receive_message(
 
     if not user_data:
         await update.message.reply_text(
-            "حدث خطأ في حسابك. أرسل /start مرة أخرى."
+            "حدث خطأ في حسابك. أرسل /start."
         )
         return
 
     plan = user_data[2]
-
-    if plan == "premium":
-        daily_limit = PREMIUM_DAILY_LIMIT
-    else:
-        daily_limit = FREE_DAILY_LIMIT
+    daily_limit = (
+        PREMIUM_DAILY_LIMIT if plan == "premium"
+        else FREE_DAILY_LIMIT
+    )
 
     if not can_make_request(user.id, daily_limit):
         await update.message.reply_text(
-            "⛔ لقد وصلت إلى الحد اليومي لطلباتك.\n\n"
-            f"الحد اليومي: {daily_limit} طلبات.\n"
-            "يمكنك العودة غداً أو انتظار تفعيل الاشتراكات المدفوعة."
+            f"⛔ وصلت إلى الحد اليومي ({daily_limit} طلبات)."
         )
         return
 
-    record_request(user.id)
+    if len(user_text) > 12000:
+        await update.message.reply_text(
+            "النص طويل جداً. أرسل نصاً أقصر من 12000 حرف."
+        )
+        return
+
+    status_message = await update.message.reply_text(
+        "⏳ جارٍ تنفيذ طلبك بالذكاء الاصطناعي..."
+    )
+
+    try:
+        result = await generate_response(service, user_text)
+
+        if not result:
+            raise RuntimeError("Empty AI response")
+
+        record_request(user.id)
+        context.user_data.pop("service", None)
+
+        await status_message.edit_text(result[:4000])
+
+    except Exception:
+        logging.exception("AI request failed")
+
+        await status_message.edit_text(
+            "عذراً، حدث خطأ أثناء معالجة طلبك.\n"
+            "حاول مرة أخرى بعد قليل."
+        )
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("service", None)
 
     await update.message.reply_text(
-        "✅ استلمت طلبك بنجاح!\n\n"
-        f"الخدمة: {SERVICES[service]}\n"
-        f"النص: {message[:1500]}\n\n"
-        "⏳ تمت إضافة طلبك إلى النظام.\n"
-        "سيتم ربط المعالجة بالذكاء الاصطناعي في المرحلة القادمة."
+        "تم إلغاء الخدمة. أرسل /start للعودة للقائمة."
     )
 
 
-async def cancel(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-    context.user_data.pop("service", None)
-
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "تم إلغاء الخدمة الحالية.\n"
-        "أرسل /start لاختيار خدمة جديدة."
-    )
-
-
-async def help_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-    await update.message.reply_text(
-        "اختر خدمة من القائمة باستخدام /start."
+        "SmartPulse AI 🤖\n"
+        "استخدم /start لاختيار خدمة.\n"
+        "استخدم /cancel لإلغاء الخدمة الحالية."
     )
 
 
@@ -189,7 +192,6 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("cancel", cancel))
     app.add_handler(CommandHandler("help", help_command))
-
     app.add_handler(CallbackQueryHandler(buttons))
 
     app.add_handler(
@@ -200,7 +202,6 @@ def main():
     )
 
     logging.info("SmartPulse AI is starting...")
-
     app.run_polling()
 
 
