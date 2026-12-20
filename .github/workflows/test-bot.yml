@@ -1,0 +1,42 @@
+
+name: SmartPulse AI Telegram Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get project files
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Test Telegram connection
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          python -c "import os; from telegram import Bot; import asyncio; async def_dummy = None"
+          python - <<'PY'
+          import os
+          import asyncio
+          from telegram import Bot
+
+          async def main():
+              token = os.environ["BOT_TOKEN"]
+              bot = Bot(token=token)
+              me = await bot.get_me()
+              print("Connection successful!")
+              print("Bot username:", me.username)
+              await bot.shutdown()
+
+          asyncio.run(main())
+          PY
