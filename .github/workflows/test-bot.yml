@@ -24,7 +24,6 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
-          python -c "import os; from telegram import Bot; import asyncio; async def_dummy = None"
           python - <<'PY'
           import os
           import asyncio
@@ -33,9 +32,12 @@ jobs:
           async def main():
               token = os.environ["BOT_TOKEN"]
               bot = Bot(token=token)
+
               me = await bot.get_me()
+
               print("Connection successful!")
               print("Bot username:", me.username)
+
               await bot.shutdown()
 
           asyncio.run(main())
